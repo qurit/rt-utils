@@ -10,7 +10,7 @@ sub-voxel precision.
 import numpy as np
 import pytest
 
-from rt_utils import RTStructBuilder, smoothing
+from rt_utils import RTStructBuilder, image_helper, smoothing
 from rt_utils.rtstruct import RTStruct
 
 
@@ -161,3 +161,91 @@ def test_pipeline_scales_x_and_y_but_not_z(series_path):
     iterations = smoothing.default_smoothing_parameters_2d["scaling_iterations"]
     assert result.shape[0] == mask.shape[0] * factor**iterations
     assert result.shape[2] == mask.shape[2]
+
+
+@pytest.mark.parametrize("mode", ["2d", "3d"])
+@pytest.mark.parametrize("contour_mode", ["voxel_edge", "voxel_center"])
+def test_smoothing_preserves_roi_centre_without_subvoxel_shift(
+    series_path, mode, contour_mode
+):
+    """Upscaling and rescaling back must keep a symmetric ROI centred.
+
+    Kronecker upscaling splits pixel i (covering [i - 0.5, i + 0.5]) into
+    sub-pixels i*s .. i*s + s - 1. Dividing traced coordinates by s alone
+    shifts the contour by +(s - 1) / (2 * s) voxels along both in-plane axes.
+    """
+    plain = RTStructBuilder.create_new(dicom_series_path=series_path)
+    ref = plain.series_data[0]
+    dims = (int(ref.Rows), int(ref.Columns), len(plain.series_data))
+    mask = np.zeros(dims, dtype=bool)
+    mask[50:100, 50:100, 0] = True
+
+    plain.add_roi(mask=mask, name="plain", contour_mode=contour_mode)
+
+    smoothed = RTStructBuilder.create_new(dicom_series_path=series_path)
+    smoothed.add_roi(
+        mask=mask,
+        name="smoothed",
+        contour_mode=contour_mode,
+        apply_smoothing=mode,
+    )
+
+    to_pixel = image_helper.get_patient_to_pixel_transformation_matrix(
+        plain.series_data, origin_slice=ref
+    )
+
+    def _contour_midpoint(rtstruct: RTStruct) -> np.ndarray:
+        contour = rtstruct.ds.ROIContourSequence[0].ContourSequence[0]
+        points = np.asarray(contour.ContourData, dtype=float).reshape(-1, 3)
+        pixels = image_helper.apply_transformation_to_3d_points(points, to_pixel)[:, :2]
+        return (pixels.min(axis=0) + pixels.max(axis=0)) / 2.0
+
+    plain_mid = _contour_midpoint(plain)
+    smoothed_mid = _contour_midpoint(smoothed)
+    assert np.allclose(smoothed_mid, plain_mid, atol=1e-4)
+
+    loaded = smoothed.get_roi_mask_by_name("smoothed")
+    loaded_coords = np.argwhere(loaded[:, :, 0])
+    assert np.allclose(loaded_coords.mean(axis=0), [74.5, 74.5], atol=1e-4)
+
+
+def test_kron_upscale_without_blur_preserves_exact_voxel_edges(series_path):
+    """Upscaling a mask without blurring must map its outer edges back unchanged."""
+
+    def upscale_only(mask, apply_smoothing, smoothing_parameters):
+        return smoothing.kron_upscale(mask, {"scaling_factor": 3})
+
+    plain = RTStructBuilder.create_new(dicom_series_path=series_path)
+    ref = plain.series_data[0]
+    dims = (int(ref.Rows), int(ref.Columns), len(plain.series_data))
+    mask = np.zeros(dims, dtype=bool)
+    mask[50:100, 50:100, 0] = True
+    plain.add_roi(mask=mask, name="plain")
+
+    upscaled = RTStructBuilder.create_new(dicom_series_path=series_path)
+    upscaled.add_roi(
+        mask=mask,
+        name="upscaled",
+        apply_smoothing="2d",
+        smoothing_function=upscale_only,
+    )
+
+    to_pixel = image_helper.get_patient_to_pixel_transformation_matrix(
+        plain.series_data, origin_slice=ref
+    )
+    plain_pts = np.asarray(
+        plain.ds.ROIContourSequence[0].ContourSequence[0].ContourData, dtype=float
+    ).reshape(-1, 3)
+    upscaled_pts = np.asarray(
+        upscaled.ds.ROIContourSequence[0].ContourSequence[0].ContourData, dtype=float
+    ).reshape(-1, 3)
+    plain_px = image_helper.apply_transformation_to_3d_points(plain_pts, to_pixel)[
+        :, :2
+    ]
+    upscaled_px = image_helper.apply_transformation_to_3d_points(
+        upscaled_pts, to_pixel
+    )[:, :2]
+
+    assert np.allclose(upscaled_px.min(axis=0), plain_px.min(axis=0), atol=1e-4)
+    assert np.allclose(upscaled_px.max(axis=0), plain_px.max(axis=0), atol=1e-4)
+    assert np.array_equal(upscaled.get_roi_mask_by_name("upscaled"), mask)
