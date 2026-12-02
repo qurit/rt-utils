@@ -335,12 +335,26 @@ def find_mask_contours(
 
 
 def _rescale_contours(contours, scaling_factor: int):
-    """Divide contour coordinates by the factor the mask was upscaled by."""
+    """Map contour coordinates from an upscaled mask back to the image grid.
+
+    Kronecker upscaling splits pixel ``i`` (covering ``[i - 0.5, i + 0.5]``)
+    into sub-pixels ``i * s .. i * s + s - 1`` (covering
+    ``[i * s - 0.5, i * s + s - 0.5]``), so an upscaled coordinate ``u`` maps
+    back to ``(u - (s - 1) / 2) / s``. Dividing by ``s`` alone shifts every
+    contour by ``+(s - 1) / (2 * s)`` voxels along both axes.
+    """
     if scaling_factor == 1:
         return contours
 
+    offset = (scaling_factor - 1) / 2.0
     return [
-        [[point[0] / scaling_factor, point[1] / scaling_factor] for point in contour]
+        [
+            [
+                (point[0] - offset) / scaling_factor,
+                (point[1] - offset) / scaling_factor,
+            ]
+            for point in contour
+        ]
         for contour in contours
     ]
 
