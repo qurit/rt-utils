@@ -9,6 +9,16 @@ If you are upgrading from 1.x, read {doc}`concepts/mask-layout` and
 {doc}`concepts/contour-placement`. Those are where the behaviour changed.
 :::
 
+## 2.5.1
+
+**Fixed**
+
+- Smoothed contours (`apply_smoothing="2d"` or `"3d"`) were shifted by
+  (s - 1) / (2s) of a voxel, 4/9 at the default settings, toward higher row and
+  column indices, and read back one voxel too large. They are now centred on
+  the original voxel grid. Structures regenerated with smoothing will move by
+  that amount. (#190, thanks @chenyangsu)
+
 ## 2.5.0
 
 **Added**
