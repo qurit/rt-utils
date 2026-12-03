@@ -13,7 +13,10 @@ on:
 jobs:
   build:
 
-    runs-on: ubuntu-latest
+    # ubuntu-latest is now Ubuntu 26.04, for which actions/setup-python has no
+    # Python 3.9 build ("The version '3.9' with architecture 'x64' was not
+    # found for Ubuntu 26.04"). Keep 3.9 on 24.04 while the package supports it.
+    runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
